@@ -6,8 +6,11 @@ import android.app.NotificationManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
+import android.graphics.Typeface
 import android.os.Build
 import android.os.Bundle
+import android.view.Gravity
+import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
@@ -16,6 +19,9 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.FrameLayout
+import android.widget.ProgressBar
+import android.widget.TextView
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
@@ -27,6 +33,7 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var webView: WebView
     private lateinit var swipeRefresh: SwipeRefreshLayout
+    private lateinit var splashOverlay: FrameLayout
 
     private val candidateUrls = listOf(
         "https://kincai88ku.shop",
@@ -51,6 +58,10 @@ class MainActivity : AppCompatActivity() {
         createNotificationChannel()
         askNotificationPermissionIfNeeded()
 
+        val rootLayout = FrameLayout(this).apply {
+            setBackgroundColor(Color.parseColor("#0B0F1A"))
+        }
+
         swipeRefresh = SwipeRefreshLayout(this).apply {
             setColorSchemeColors(Color.parseColor("#D4AF37"))
         }
@@ -61,16 +72,48 @@ class MainActivity : AppCompatActivity() {
                 ViewGroup.LayoutParams.MATCH_PARENT
             )
             setBackgroundColor(Color.parseColor("#0B0F1A"))
+            setLayerType(View.LAYER_TYPE_HARDWARE, null)
         }
 
         configureWebView()
         swipeRefresh.addView(webView)
         swipeRefresh.setOnRefreshListener {
             pageLoadedSuccessfully = false
+            webView.settings.cacheMode = WebSettings.LOAD_DEFAULT
             webView.reload()
         }
 
-        setContentView(swipeRefresh)
+        splashOverlay = FrameLayout(this).apply {
+            setBackgroundColor(Color.parseColor("#0B0F1A"))
+            val text = TextView(context).apply {
+                text = "KINCAI88"
+                setTextColor(Color.parseColor("#D4AF37"))
+                textSize = 26f
+                typeface = Typeface.DEFAULT_BOLD
+                gravity = Gravity.CENTER
+            }
+            val spinner = ProgressBar(context).apply {
+                isIndeterminate = true
+                layoutParams = FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    Gravity.CENTER
+                ).apply { topMargin = 140 }
+            }
+            addView(
+                text,
+                FrameLayout.LayoutParams(
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    ViewGroup.LayoutParams.WRAP_CONTENT,
+                    Gravity.CENTER
+                )
+            )
+            addView(spinner)
+        }
+
+        rootLayout.addView(swipeRefresh)
+        rootLayout.addView(splashOverlay)
+        setContentView(rootLayout)
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
@@ -94,16 +137,32 @@ class MainActivity : AppCompatActivity() {
             javaScriptEnabled = true
             domStorageEnabled = true
             databaseEnabled = true
-            cacheMode = WebSettings.LOAD_DEFAULT
+            loadsImagesAutomatically = true
+            blockNetworkImage = false
+            cacheMode = WebSettings.LOAD_CACHE_ELSE_NETWORK
             mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+            setRenderPriority(WebSettings.RenderPriority.HIGH)
             userAgentString = "$userAgentString Kincai88App/1.0"
         }
 
-        webView.webChromeClient = WebChromeClient()
+        webView.webChromeClient = object : WebChromeClient() {
+            override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                if (newProgress >= 45 && splashOverlay.visibility == View.VISIBLE) {
+                    splashOverlay.animate().alpha(0f).setDuration(200).withEndAction {
+                        splashOverlay.visibility = View.GONE
+                    }.start()
+                }
+            }
+        }
+
         webView.webViewClient = object : WebViewClient() {
             override fun onPageFinished(view: WebView?, url: String?) {
                 pageLoadedSuccessfully = true
                 swipeRefresh.isRefreshing = false
+                if (splashOverlay.visibility == View.VISIBLE) {
+                    splashOverlay.visibility = View.GONE
+                }
+                webView.settings.cacheMode = WebSettings.LOAD_CACHE_ELSE_NETWORK
             }
 
             override fun onReceivedError(
@@ -148,6 +207,7 @@ class MainActivity : AppCompatActivity() {
             currentIndex++
             loadCurrentCandidate()
         } else {
+            splashOverlay.visibility = View.GONE
             val fallbackHtml = """
                 <html><body style="background:#0B0F1A;color:#F8FAFC;font-family:sans-serif;padding:24px;text-align:center;">
                 <h2 style="color:#D4AF37;">KINCAI88</h2>
@@ -195,7 +255,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         val notification = NotificationCompat.Builder(this, notifChannelId)
-            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setSmallIcon(R.drawable.ic_launcher)
             .setContentTitle(title)
             .setContentText(message)
             .setAutoCancel(true)
