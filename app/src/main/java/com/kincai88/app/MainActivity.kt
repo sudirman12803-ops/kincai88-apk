@@ -3,10 +3,12 @@ package com.kincai88.app
 import android.Manifest
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.Typeface
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.view.Gravity
@@ -28,6 +30,9 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
 
 class MainActivity : AppCompatActivity() {
 
@@ -48,7 +53,7 @@ class MainActivity : AppCompatActivity() {
         ActivityResultContracts.RequestPermission()
     ) { granted ->
         if (granted) {
-            showLocalNotification("KINCAI88 Aktif", "Izin notifikasi sudah diaktifkan.")
+            checkRemoteNotification()
         }
     }
 
@@ -81,6 +86,7 @@ class MainActivity : AppCompatActivity() {
             pageLoadedSuccessfully = false
             webView.settings.cacheMode = WebSettings.LOAD_DEFAULT
             webView.reload()
+            checkRemoteNotification()
         }
 
         splashOverlay = FrameLayout(this).apply {
@@ -125,7 +131,32 @@ class MainActivity : AppCompatActivity() {
             }
         })
 
-        loadCurrentCandidate()
+        val extraUrl = intent?.getStringExtra("target_url")
+        if (!extraUrl.isNullOrBlank()) {
+            pageLoadedSuccessfully = false
+            swipeRefresh.isRefreshing = true
+            webView.loadUrl(extraUrl)
+        } else {
+            loadCurrentCandidate()
+        }
+
+        checkRemoteNotification()
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        val extraUrl = intent.getStringExtra("target_url")
+        if (!extraUrl.isNullOrBlank()) {
+            pageLoadedSuccessfully = false
+            swipeRefresh.isRefreshing = true
+            webView.loadUrl(extraUrl)
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        checkRemoteNotification()
     }
 
     private fun configureWebView() {
@@ -141,7 +172,6 @@ class MainActivity : AppCompatActivity() {
             blockNetworkImage = false
             cacheMode = WebSettings.LOAD_CACHE_ELSE_NETWORK
             mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-            setRenderPriority(WebSettings.RenderPriority.HIGH)
             userAgentString = "$userAgentString Kincai88App/1.0"
         }
 
@@ -219,6 +249,57 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun checkRemoteNotification() {
+        Thread {
+            try {
+                val endpoints = listOf(
+                    "https://kincai88ku.shop/api/notif.php",
+                    "https://kincai88.sbs/api/notif.php",
+                    "https://kincai88.web.id/api/notif.php"
+                )
+                var body: String? = null
+                for (ep in endpoints) {
+                    try {
+                        val conn = (URL(ep).openConnection() as HttpURLConnection).apply {
+                            connectTimeout = 6000
+                            readTimeout = 6000
+                            requestMethod = "GET"
+                            setRequestProperty("Cache-Control", "no-cache")
+                        }
+                        if (conn.responseCode == 200) {
+                            body = conn.inputStream.bufferedReader().use { it.readText() }
+                            conn.disconnect()
+                            break
+                        }
+                        conn.disconnect()
+                    } catch (_: Exception) {
+                    }
+                }
+                if (body.isNullOrBlank()) return@Thread
+
+                val json = JSONObject(body)
+                if (!json.optBoolean("ok", false) || json.isNull("data")) return@Thread
+
+                val data = json.getJSONObject("data")
+                val id = data.optInt("id", 0)
+                val judul = data.optString("judul", "KINCAI88")
+                val pesan = data.optString("pesan", "")
+                val targetUrl = data.optString("target_url", candidateUrls.first())
+                    .replace("\\/", "/")
+
+                val prefs = getSharedPreferences("kincai88_prefs", MODE_PRIVATE)
+                val lastId = prefs.getInt("last_notif_id", 0)
+                if (id > 0 && id != lastId && pesan.isNotBlank()) {
+                    prefs.edit().putInt("last_notif_id", id).apply()
+                    runOnUiThread {
+                        showLocalNotification(judul, pesan, targetUrl, id)
+                    }
+                }
+            } catch (_: Exception) {
+            }
+        }.start()
+    }
+
     private fun askNotificationPermissionIfNeeded() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val granted = ContextCompat.checkSelfPermission(
@@ -236,7 +317,7 @@ class MainActivity : AppCompatActivity() {
             val channel = NotificationChannel(
                 notifChannelId,
                 "Informasi KINCAI88",
-                NotificationManager.IMPORTANCE_DEFAULT
+                NotificationManager.IMPORTANCE_HIGH
             ).apply {
                 description = "Pemberitahuan dan pembaruan tautan KINCAI88"
             }
@@ -245,7 +326,12 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
-    private fun showLocalNotification(title: String, message: String) {
+    private fun showLocalNotification(
+        title: String,
+        message: String,
+        targetUrl: String = candidateUrls.first(),
+        notifId: Int = 1001
+    ) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val granted = ContextCompat.checkSelfPermission(
                 this,
@@ -254,15 +340,29 @@ class MainActivity : AppCompatActivity() {
             if (!granted) return
         }
 
+        val openIntent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP
+            putExtra("target_url", targetUrl)
+            data = Uri.parse("kincai88://notif/$notifId")
+        }
+        val pendingIntent = PendingIntent.getActivity(
+            this,
+            notifId,
+            openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+
         val notification = NotificationCompat.Builder(this, notifChannelId)
             .setSmallIcon(R.drawable.ic_launcher)
             .setContentTitle(title)
             .setContentText(message)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(message))
+            .setContentIntent(pendingIntent)
             .setAutoCancel(true)
-            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
             .build()
 
         val manager = getSystemService(NotificationManager::class.java)
-        manager.notify(1001, notification)
+        manager.notify(notifId, notification)
     }
 }
