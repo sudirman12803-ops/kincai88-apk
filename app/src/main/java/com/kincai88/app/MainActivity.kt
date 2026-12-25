@@ -1,0 +1,208 @@
+package com.kincai88.app
+
+import android.Manifest
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Color
+import android.os.Build
+import android.os.Bundle
+import android.view.ViewGroup
+import android.webkit.CookieManager
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
+import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.activity.OnBackPressedCallback
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
+import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
+
+class MainActivity : AppCompatActivity() {
+
+    private lateinit var webView: WebView
+    private lateinit var swipeRefresh: SwipeRefreshLayout
+
+    private val candidateUrls = listOf(
+        "https://kincai88ku.shop",
+        "https://kincai88.sbs",
+        "https://kincai88.web.id"
+    )
+    private var currentIndex = 0
+    private var pageLoadedSuccessfully = false
+    private val notifChannelId = "kincai88_alerts"
+
+    private val requestNotifPermission = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            showLocalNotification("KINCAI88 Aktif", "Izin notifikasi sudah diaktifkan.")
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+
+        createNotificationChannel()
+        askNotificationPermissionIfNeeded()
+
+        swipeRefresh = SwipeRefreshLayout(this).apply {
+            setColorSchemeColors(Color.parseColor("#D4AF37"))
+        }
+
+        webView = WebView(this).apply {
+            layoutParams = ViewGroup.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+            setBackgroundColor(Color.parseColor("#0B0F1A"))
+        }
+
+        configureWebView()
+        swipeRefresh.addView(webView)
+        swipeRefresh.setOnRefreshListener {
+            pageLoadedSuccessfully = false
+            webView.reload()
+        }
+
+        setContentView(swipeRefresh)
+
+        onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
+            override fun handleOnBackPressed() {
+                if (webView.canGoBack()) {
+                    webView.goBack()
+                } else {
+                    finish()
+                }
+            }
+        })
+
+        loadCurrentCandidate()
+    }
+
+    private fun configureWebView() {
+        val cookieManager = CookieManager.getInstance()
+        cookieManager.setAcceptCookie(true)
+        cookieManager.setAcceptThirdPartyCookies(webView, true)
+
+        webView.settings.apply {
+            javaScriptEnabled = true
+            domStorageEnabled = true
+            databaseEnabled = true
+            cacheMode = WebSettings.LOAD_DEFAULT
+            mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+            userAgentString = "$userAgentString Kincai88App/1.0"
+        }
+
+        webView.webChromeClient = WebChromeClient()
+        webView.webViewClient = object : WebViewClient() {
+            override fun onPageFinished(view: WebView?, url: String?) {
+                pageLoadedSuccessfully = true
+                swipeRefresh.isRefreshing = false
+            }
+
+            override fun onReceivedError(
+                view: WebView?,
+                request: WebResourceRequest?,
+                error: WebResourceError?
+            ) {
+                if (request?.isForMainFrame == true && !pageLoadedSuccessfully) {
+                    swipeRefresh.isRefreshing = false
+                    tryNextMirror()
+                }
+            }
+
+            override fun shouldOverrideUrlLoading(
+                view: WebView?,
+                request: WebResourceRequest?
+            ): Boolean {
+                val target = request?.url ?: return false
+                val host = target.host.orEmpty()
+                val allowedHosts = setOf("kincai88ku.shop", "kincai88.sbs", "kincai88.web.id")
+
+                if (allowedHosts.any { host == it || host.endsWith(".$it") }) {
+                    return false
+                }
+                if (target.scheme == "http" || target.scheme == "https") {
+                    startActivity(Intent(Intent.ACTION_VIEW, target))
+                    return true
+                }
+                return false
+            }
+        }
+    }
+
+    private fun loadCurrentCandidate() {
+        pageLoadedSuccessfully = false
+        swipeRefresh.isRefreshing = true
+        webView.loadUrl(candidateUrls[currentIndex])
+    }
+
+    private fun tryNextMirror() {
+        if (currentIndex + 1 < candidateUrls.size) {
+            currentIndex++
+            loadCurrentCandidate()
+        } else {
+            val fallbackHtml = """
+                <html><body style="background:#0B0F1A;color:#F8FAFC;font-family:sans-serif;padding:24px;text-align:center;">
+                <h2 style="color:#D4AF37;">KINCAI88</h2>
+                <p>Domain utama maupun cadangan sedang terganggu atau terblokir.</p>
+                <p>Silakan tarik ke bawah untuk refresh atau cek link alternatif terbaru.</p>
+                </body></html>
+            """.trimIndent()
+            webView.loadDataWithBaseURL(null, fallbackHtml, "text/html", "UTF-8", null)
+        }
+    }
+
+    private fun askNotificationPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                requestNotifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
+    }
+
+    private fun createNotificationChannel() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = NotificationChannel(
+                notifChannelId,
+                "Informasi KINCAI88",
+                NotificationManager.IMPORTANCE_DEFAULT
+            ).apply {
+                description = "Pemberitahuan dan pembaruan tautan KINCAI88"
+            }
+            val manager = getSystemService(NotificationManager::class.java)
+            manager.createNotificationChannel(channel)
+        }
+    }
+
+    private fun showLocalNotification(title: String, message: String) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = ContextCompat.checkSelfPermission(
+                this,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (!granted) return
+        }
+
+        val notification = NotificationCompat.Builder(this, notifChannelId)
+            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setContentTitle(title)
+            .setContentText(message)
+            .setAutoCancel(true)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .build()
+
+        val manager = getSystemService(NotificationManager::class.java)
+        manager.notify(1001, notification)
+    }
+}
