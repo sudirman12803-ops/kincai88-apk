@@ -1,0 +1,2 @@
+-keep class com.kincai88.app.** { *; }
+-dontwarn android.webkit.**
