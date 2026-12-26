@@ -30,9 +30,15 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
+import androidx.work.Constraints
+import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.NetworkType
+import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkManager
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.concurrent.TimeUnit
 
 class MainActivity : AppCompatActivity() {
 
@@ -54,6 +60,7 @@ class MainActivity : AppCompatActivity() {
     ) { granted ->
         if (granted) {
             checkRemoteNotification()
+            scheduleNotifWorker()
         }
     }
 
@@ -141,6 +148,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         checkRemoteNotification()
+        scheduleNotifWorker()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -157,6 +165,22 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         checkRemoteNotification()
+    }
+
+    private fun scheduleNotifWorker() {
+        val constraints = Constraints.Builder()
+            .setRequiredNetworkType(NetworkType.CONNECTED)
+            .build()
+
+        val request = PeriodicWorkRequestBuilder<NotifWorker>(15, TimeUnit.MINUTES)
+            .setConstraints(constraints)
+            .build()
+
+        WorkManager.getInstance(this).enqueueUniquePeriodicWork(
+            "kincai88_notif_worker",
+            ExistingPeriodicWorkPolicy.KEEP,
+            request
+        )
     }
 
     private fun configureWebView() {
